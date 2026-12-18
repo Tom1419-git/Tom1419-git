@@ -1,18 +1,18 @@
 {
  "login": "Tom1419-git",
- "date": "2026-12-17",
- "contributions": 606,
- "streak": 14,
- "longest": 14,
+ "date": "2026-12-18",
+ "contributions": 613,
+ "streak": 15,
+ "longest": 15,
  "repos": 8,
  "langs": [
   [
    "PHP",
-   64.7
+   64.6
   ],
   [
    "JavaScript",
-   23.6
+   23.7
   ],
   [
    "CSS",
@@ -35,7 +35,7 @@
    0.8
   ],
   [
-   "Shell",
+   "Astro",
    0.3
   ]
  ]
