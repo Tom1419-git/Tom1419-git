@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Genere les cartes de statistiques du profil en SVG (sans service tiers).
+"""Genere le panneau de statistiques du profil en SVG (sans service tiers).
 
 Les images vivent dans ce depot (assets-readme/), donc elles s'affichent toujours, meme si un service externe tombe.
 Source des chiffres : l'API GraphQL de GitHub, avec le jeton GH_TOKEN (ou `gh auth token` en local). Bibliotheque
-standard uniquement. Sortie : stats, streak et langs, en clair et en sombre, plus stats.json.
+standard uniquement. Sortie : un panneau par langue, theme et largeur, plus stats.json.
 
     GH_TOKEN=... python3 scripts/gen_stats.py [Tom1419-git]
 """
+import base64
 import datetime as dt
 import html
 import json
@@ -24,7 +25,7 @@ query($login: String!) {
     followers { totalCount }
     repositories(privacy: PUBLIC, ownerAffiliations: OWNER, isFork: false, first: 100) {
       totalCount
-      nodes { stargazerCount languages(first: 12, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name color } } } }
+      nodes { stargazerCount languages(first: 12, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name } } } }
     }
     contributionsCollection {
       totalCommitContributions totalPullRequestContributions totalIssueContributions
@@ -33,9 +34,19 @@ query($login: String!) {
   }
 }"""
 
-THEMES = {
-    "light": dict(bg="#ffffff", border="#d0d7de", title="#0969da", text="#57606a", strong="#1f2328", accent="#0969da", track="#eaeef2"),
-    "dark": dict(bg="#0d1117", border="#30363d", title="#58a6ff", text="#8b949e", strong="#e6edf3", accent="#58a6ff", track="#21262d"),
+THEMES = {  # memes couleurs que l'en-tete du profil
+    "clair": dict(bg="#f4f3ef", ink="#0e0e0e", soft="#5c5a54", accent="#e8461a", rule="#d9d6cc"),
+    "sombre": dict(bg="#161a20", ink="#f3f5f8", soft="#a3aab5", accent="#ff6a3d", rule="#2f3742"),
+}
+TEXTS = {
+    "fr": dict(title="Le profil en chiffres", contributions="contributions en 12 mois", week="Activité par semaine", commits="commits",
+               prs="pull requests", issues="issues", repos="dépôts publics", stars="étoiles reçues", followers="abonnés",
+               cur="jours de suite", longest="jours, record", langs="Langages des dépôts publics", sep="\u202f", dec=",", pct="\u202f%",
+               months="janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.".split()),
+    "en": dict(title="The profile in numbers", contributions="contributions in 12 months", week="Activity per week", commits="commits",
+               prs="pull requests", issues="issues", repos="public repos", stars="stars received", followers="followers",
+               cur="days in a row", longest="days, record", langs="Languages in public repositories", sep="\u202f", dec=".", pct="%",
+               months="Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()),
 }
 
 
@@ -74,46 +85,78 @@ def streaks(days):
     return cur, longest
 
 
-def card(w, h, t, title, inner):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}">'
-            f'<style>text{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}}</style>'
-            f'<rect x="0.5" y="0.5" width="{w-1}" height="{h-1}" rx="8" fill="{t["bg"]}" stroke="{t["border"]}"/>'
-            f'<text x="24" y="36" font-size="17" font-weight="600" fill="{t["title"]}">{html.escape(title)}</text>{inner}</svg>')
+def font():
+    """Inter, reduite aux caracteres utiles et placee dans l'image : GitHub ne charge aucune police externe dans un SVG."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "inter-extrait.woff2"), "rb") as f:
+        return base64.b64encode(f.read()).decode()
 
 
-def stats_svg(t, rows):
+def panel(t, x, d, mobile):
+    """Le panneau complet, en version large (1600) ou telephone (900)."""
+    num = lambda n: f"{n:,}".replace(",", x["sep"])
+    pct = lambda v: f"{v:.1f}".replace(".", x["dec"]) + x["pct"]
     out = []
-    for i, (label, value) in enumerate(rows):
-        y = 72 + i * 28
-        out.append(f'<text x="24" y="{y}" font-size="14" fill="{t["text"]}">{html.escape(label)}</text>'
-                   f'<text x="320" y="{y}" font-size="14" font-weight="600" fill="{t["strong"]}" text-anchor="end">{value}</text>')
-    return card(340, 72 + len(rows) * 28 - 6, t, "Statistiques GitHub", "".join(out))
 
+    def text(px, py, size, value, color="ink", weight=500, anchor="start", spacing=0):
+        out.append(f'<text x="{px:.1f}" y="{py:.1f}" font-size="{size}" font-weight="{weight}" fill="{t[color]}" text-anchor="{anchor}"'
+                   f' letter-spacing="{spacing}">{html.escape(str(value))}</text>')
 
-def streak_svg(t, total, cur, longest):
-    cols = [(total, "Contributions (12 mois)"), (cur, "Série en cours (jours)"), (longest, "Plus longue série (jours)")]
-    out = []
-    for i, (v, label) in enumerate(cols):
-        x = 24 + i * 150
-        out.append(f'<text x="{x}" y="100" font-size="30" font-weight="700" fill="{t["strong"]}">{v}</text>'
-                   f'<text x="{x}" y="126" font-size="12" fill="{t["text"]}">{html.escape(label)}</text>')
-    return card(495, 150, t, "Régularité", "".join(out))
+    def rule(py):
+        out.append(f'<path d="M{m} {py}H{w - m}" stroke="{t["rule"]}" stroke-width="3"/>')
 
-
-def langs_svg(t, langs):
-    total = sum(s for _, s, _ in langs) or 1
-    x, bar, leg = 24, [], []
-    for i, (name, size, color) in enumerate(langs):
-        w = max(2.0, 292 * size / total)
-        bar.append(f'<rect x="{x:.1f}" y="56" width="{w:.1f}" height="10" fill="{color}"/>')
-        x += w
-        col, row = i % 2, i // 2
-        leg.append(f'<circle cx="{30 + col * 150}" cy="{92 + row * 24}" r="5" fill="{color}"/>'
-                   f'<text x="{42 + col * 150}" y="{96 + row * 24}" font-size="13" fill="{t["strong"]}">{html.escape(name)}'
-                   f' <tspan fill="{t["text"]}">{100 * size / total:.1f}%</tspan></text>')
-    clip = f'<clipPath id="c"><rect x="24" y="56" width="292" height="10" rx="5"/></clipPath>'
-    h = 92 + ((len(langs) + 1) // 2) * 24 + 12
-    return card(340, h, t, "Langages les plus utilisés", clip + f'<g clip-path="url(#c)">{"".join(bar)}</g>' + "".join(leg))
+    w, m, small = (900, 58, 32) if mobile else (1600, 72, 28)
+    # Total et activite par semaine
+    text(m - 8, 214 if mobile else 236, 190 if mobile else 200, num(d["total"]), weight=800, spacing=-10)
+    text(m, 272 if mobile else 300, 38 if mobile else 34, x["contributions"], "soft")
+    bx, base, high = (m, 530, 180) if mobile else (760, 300, 200)
+    if not mobile:
+        text(bx, 84, small, x["week"], "soft")
+    weeks, step = d["weeks"], (w - m - bx) / len(d["weeks"])
+    top = max(n for _, n in weeks) or 1
+    for i, (_, n) in enumerate(weeks):
+        if n:
+            h = max(4, high * n / top)
+            out.append(f'<rect x="{bx + i * step:.1f}" y="{base - h:.1f}" width="{step * 0.68:.1f}" height="{h:.1f}" rx="3" fill="{t["accent"]}"/>')
+    out.append(f'<path d="M{bx} {base + 3}H{w - m}" stroke="{t["ink"]}" stroke-width="4"/>')
+    label = lambda day: f'{x["months"][int(day[5:7]) - 1]} {day[:4]}'
+    text(bx, base + 44, small, label(weeks[0][0]), "soft")
+    if mobile:
+        text((bx + w - m) / 2, base + 44, small, x["week"].lower(), "soft", anchor="middle")
+    text(w - m, base + 44, small, label(weeks[-1][0]), "soft", anchor="end")
+    # Chiffres : les valeurs nulles facultatives sont deja ecartees
+    y, cols = (640, 2) if mobile else (400, len(d["figures"]))
+    rule(y)
+    size = (w - 2 * m) / cols
+    for i, (value, name) in enumerate(d["figures"]):
+        px, py = m + (i % cols) * size, y + (i // cols) * 150
+        text(px, py + 92, 72, num(value), weight=800, spacing=-3)
+        text(px, py + 134, small if mobile else 26, name, "soft")
+    # Langages
+    y += ((len(d["figures"]) + cols - 1) // cols) * 150 + (40 if mobile else 30)
+    rule(y)
+    text(m, y + 62, 40, x["langs"], weight=700, spacing=-1)
+    if mobile:
+        for i, (name, v) in enumerate(d["langs"]):
+            py = y + 128 + i * 74
+            text(m, py, 34, name, weight=700)
+            text(w - m, py, 34, pct(v), "soft", anchor="end")
+            out.append(f'<rect x="{m}" y="{py + 16}" width="{w - 2 * m}" height="12" rx="6" fill="{t["rule"]}"/>'
+                       f'<rect x="{m}" y="{py + 16}" width="{max(12, (w - 2 * m) * v / 100):.1f}" height="12" rx="6" fill="{t["accent"]}"/>')
+        height = y + 128 + len(d["langs"]) * 74
+    else:
+        n, gap = len(d["langs"]) or 1, 36
+        cw = (w - 2 * m - gap * (n - 1)) / n
+        for i, (name, v) in enumerate(d["langs"]):
+            px = m + i * (cw + gap)
+            text(px, y + 132, 30, name, weight=700)
+            text(px + cw, y + 132, 28, pct(v), "soft", anchor="end")
+            out.append(f'<rect x="{px:.1f}" y="{y + 154}" width="{cw:.1f}" height="14" rx="7" fill="{t["rule"]}"/>'
+                       f'<rect x="{px:.1f}" y="{y + 154}" width="{max(14, cw * v / 100):.1f}" height="14" rx="7" fill="{t["accent"]}"/>')
+        height = y + 230
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{height}" viewBox="0 0 {w} {height}" role="img" aria-label="{html.escape(x["title"])}">'
+            f'<style>@font-face{{font-family:P;src:url(data:font/woff2;base64,{font()}) format("woff2");font-weight:500 800}}'
+            f'text{{font-family:P,Inter,"Segoe UI",Helvetica,Arial,sans-serif}}</style>'
+            f'<rect width="{w}" height="{height}" rx="28" fill="{t["bg"]}"/>{"".join(out)}</svg>')
 
 
 def main():
@@ -128,23 +171,25 @@ def main():
     for r in repos:
         for e in r["languages"]["edges"]:
             n = e["node"]
-            a = agg.setdefault(n["name"], [0, n["color"] or "#8b949e"])
-            a[0] += e["size"]
-    langs = sorted(((n, s, c) for n, (s, c) in agg.items()), key=lambda x: -x[1])[:8]
-    rows = [("Contributions (12 mois)", cal["totalContributions"]), ("Commits", cc["totalCommitContributions"]),
-            ("Pull requests", cc["totalPullRequestContributions"]), ("Issues", cc["totalIssueContributions"]),
-            ("Dépôts publics", u["repositories"]["totalCount"]), ("Étoiles reçues", stars), ("Abonnés", u["followers"]["totalCount"])]
+            agg[n["name"]] = agg.get(n["name"], 0) + e["size"]
+    size = sum(agg.values()) or 1
+    langs = [(n, 100 * s / size) for n, s in sorted(agg.items(), key=lambda v: -v[1])[:5]]
+    weeks = [(w["contributionDays"][0]["date"], sum(d["contributionCount"] for d in w["contributionDays"])) for w in cal["weeks"]]
     os.makedirs(OUT, exist_ok=True)
-    for name, t in THEMES.items():
-        for fn, svg in (("stats", stats_svg(t, rows)), ("streak", streak_svg(t, cal["totalContributions"], cur, longest)),
-                        ("langs", langs_svg(t, langs))):
-            with open(os.path.join(OUT, f"{fn}-{name}.svg"), "w", encoding="utf-8") as f:
-                f.write(svg)
+    for lang, x in TEXTS.items():
+        figures = [(cur, x["cur"]), (longest, x["longest"]), (cc["totalCommitContributions"], x["commits"])]
+        figures += [(v, k) for v, k in ((cc["totalPullRequestContributions"], x["prs"]), (cc["totalIssueContributions"], x["issues"])) if v]
+        figures += [(u["repositories"]["totalCount"], x["repos"]), (stars, x["stars"]), (u["followers"]["totalCount"], x["followers"])]
+        data = dict(total=cal["totalContributions"], weeks=weeks, figures=figures, langs=langs)
+        for name, t in THEMES.items():
+            for suffix, mobile in (("", False), ("-mobile", True)):
+                with open(os.path.join(OUT, f"chiffres-{lang}-{name}{suffix}.svg"), "w", encoding="utf-8") as f:
+                    f.write(panel(t, x, data, mobile))
     with open(os.path.join(OUT, "stats.json"), "w", encoding="utf-8") as f:
         json.dump({"login": LOGIN, "date": dt.date.today().isoformat(), "contributions": cal["totalContributions"],
                    "streak": cur, "longest": longest, "repos": u["repositories"]["totalCount"],
-                   "langs": [[n, round(100 * s / (sum(x[1] for x in langs) or 1), 1)] for n, s, _ in langs]}, f, ensure_ascii=False, indent=1)
-    print("ok", cal["totalContributions"], cur, longest, [n for n, _, _ in langs])
+                   "langs": [[n, round(v, 1)] for n, v in langs]}, f, ensure_ascii=False, indent=1)
+    print("ok", cal["totalContributions"], cur, longest, [n for n, _ in langs])
 
 
 if __name__ == "__main__":
