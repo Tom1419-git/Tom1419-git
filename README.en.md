@@ -69,7 +69,6 @@ My portfolio, built with Astro: four languages, light and dark themes, no CSS fr
 
 - **Windows Server:** Active Directory, DNS and DHCP deployed with PowerShell, WSUS updates, VPN with RADIUS, disaster recovery plan.
 - **Linux and virtualization:** Samba domain controller with Bind9 on Debian, VMware vSphere with high availability.
-- **Code:** [Scrum-vente](https://github.com/Tom1419-git/Scrum-vente), a PHP shop built with Scrum; [CodificationMorse114](https://github.com/Tom1419-git/CodificationMorse114), Morse code and steganography in C#; [DemoMot-Mastermind](https://github.com/Tom1419-git/DemoMot-Mastermind), a Mastermind game in C#.
 - **Client:** the website of [Garage Darbellay](https://garage-darbellay.ch), online.
 
 ## Get in touch
